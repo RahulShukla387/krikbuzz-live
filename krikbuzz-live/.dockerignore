@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!client/
+!client/**
+!server/
+!server/**
+client/dist/
+**/.env*
+**/node_modules/
