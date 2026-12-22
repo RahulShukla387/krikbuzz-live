@@ -8,3 +8,8 @@
 client/dist/
 **/.env*
 **/node_modules/
+**/.local/
+**/*.log
+**/*.zip
+**/coverage/
+**/.git/

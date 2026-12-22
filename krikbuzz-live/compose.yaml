@@ -1,0 +1,21 @@
+services:
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:16439:6379"
+    restart: unless-stopped
+  primary: &app
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SIMULATOR: "true"
+      REDIS_URL: redis://redis:6379
+    depends_on: [redis]
+    ports: ["127.0.0.1:3000:3000"]
+  standby:
+    <<: *app
+    ports: ["127.0.0.1:3001:3000"]

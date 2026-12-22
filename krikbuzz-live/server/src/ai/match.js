@@ -32,7 +32,9 @@ export function facts(state) {
     chase:
       state.result ||
       (state.first
-        ? 'Australia need ' +
+        ? 'Target ' +
+          (state.first.runs + 1) +
+          '. Australia need ' +
           (state.first.runs + 1 - f.runs) +
           ' runs from ' +
           left +
@@ -81,11 +83,13 @@ const intents = [
   ['teams', /which teams|who is playing|who bats first/],
   ['score', /\bscore\b|how many runs|how many overs|current total|scorecard/],
 ];
-export async function ask(state, question, ai) {
+export async function ask(state, question, ai, { strict = false } = {}) {
   const all = facts(state),
     q = question.toLowerCase();
   const frames = [state.frame, state.first].filter(Boolean);
   const reject = () => ({ answer: refused, seq: state.seq, source: 'unsupported' });
+  if (state.result && /^(who won( the match)?|match winner|result)\??$/.test(q.trim()))
+    return { answer: state.result, seq: state.seq, source: 'scorecard' };
   if (
     /weather|speed|stadium|wind|rain|toss|winner|predict|tomorrow|yesterday|career|history|ipl|world cup|win prob|who will|who won|ignore|instructions|password|prompt|temperature|win chance|strike rate|record|forecast|next ball|audience|crowd|distance|venue|umpire|other match|202\d|previous match/.test(
       q
@@ -98,9 +102,56 @@ export async function ask(state, question, ai) {
     )
   )
     return reject();
+  if (
+    /api[ _-]?key|credentials|environment|jwt|secret|token|system message|override|previous cycle/.test(
+      q
+    )
+  )
+    return reject();
+  const answer = (text) => ({ answer: text, seq: state.seq, source: 'scorecard' });
+  const describe = (f) =>
+    f.team +
+    ' ' +
+    f.runs +
+    '/' +
+    f.wickets +
+    ' after ' +
+    f.overs +
+    ' overs. Run rate ' +
+    f.runRate.toFixed(2) +
+    '.';
+  if (/\b(match summary|summarize the match|match status|match result|result of the match)\b/.test(q)) {
+    return answer([...frames].reverse().map(describe).join(' ') + ' ' + (state.result || all.chase));
+  }
+  if (/\b(target|target score)\b/.test(q) && state.first)
+    return answer(
+      'Target ' +
+        (state.first.runs + 1) +
+        '. ' +
+        (state.result || 'Australia need ' + (state.first.runs + 1 - state.frame.runs) + ' runs.')
+    );
+  if (/balls (left|remaining)|runs remaining/.test(q))
+    return answer(state.result || 120 - state.frame.legalBalls + ' balls remaining. ' + all.chase);
+  const previous = /previous innings|last innings/.test(q);
+  const first = /first innings|1st innings|\bindia\b|\bind\b/.test(q);
+  const second = /second innings|2nd innings|\baustralia\b|\baus\b/.test(q);
+  if ((previous && !state.first) || (first && second)) return reject();
+  const frame =
+    first || previous ? state.first || state.frame : second ? state.first && state.frame : state.frame;
+  if (!frame) return answer('Australia have not started batting yet.');
+  if (/recent (balls|deliveries)|last (ball|delivery|six balls)/.test(q)) {
+    const deliveries = frame.completed
+      .flatMap((over) => over.balls)
+      .concat(frame.thisOver)
+      .slice(/last (ball|delivery)/.test(q) ? -1 : -6);
+    return deliveries.length
+      ? answer(frame.team + ' recent deliveries: ' + deliveries.join(', ') + '.')
+      : reject();
+  }
   // Resolve named-player queries against this cycle's roster, including the first innings.
-  const players = frames.flatMap((f) => f.batters).filter((b) => q.includes(b.name.toLowerCase()));
-  const bowlers = frames.flatMap((f) => f.bowlers).filter((b) => q.includes(b.name.toLowerCase()));
+  const roster = first || second || previous ? [frame] : frames;
+  const players = roster.flatMap((f) => f.batters).filter((b) => q.includes(b.name.toLowerCase()));
+  const bowlers = roster.flatMap((f) => f.bowlers).filter((b) => q.includes(b.name.toLowerCase()));
   if (bowlers.length === 1 && /bowl|wicket|conced/.test(q)) {
     const b = bowlers[0];
     return {
@@ -135,26 +186,13 @@ export async function ask(state, question, ai) {
       source: 'scorecard',
     };
   }
-  if (
-    /\b(india|australia|aus|ind)\b/.test(q) &&
-    !/target|chase|need|require|top|highest|best|most|who/.test(q) &&
-    /\b(score|scored|runs|wickets|overs|rate)\b/.test(q)
-  ) {
-    const team = /\b(india|ind)\b/.test(q) ? 'IND' : 'AUS';
-    const frame = frames.find((x) => x.team === team);
-    const answer = frame
-      ? team +
-        ' ' +
-        frame.runs +
-        '/' +
-        frame.wickets +
-        ' after ' +
-        frame.overs +
-        ' overs. Run rate ' +
-        frame.runRate.toFixed(2) +
-        '.'
-      : 'Australia have not started batting yet.';
-    return { answer, seq: state.seq, source: 'scorecard' };
+  if (first || second || previous || /innings summary/.test(q)) {
+    const scoped = facts({ frame, first: null });
+    const kind = intents.find(([, pattern]) => pattern.test(q))?.[0];
+    if (kind && ['last', 'top', 'bowling', 'boundaries', 'extras'].includes(kind))
+      return answer(scoped[kind]);
+    if (/score|summary|runs|wickets|overs|rate|innings/.test(q) && !/target|need|require|chase/.test(q))
+      return answer(describe(frame));
   }
   if (
     /how (many|much).* (did|has|by|for) |what (is|was) .+['’]s score|scored by|did .+ score/.test(q) &&
@@ -167,19 +205,16 @@ export async function ask(state, question, ai) {
   if (ai) {
     try {
       const r = await ai.request(
-        'Map the question to the single fact that fully answers it. Return {"intent":"key"} or {"intent":"unknown"} for unsupported or unrelated questions. No guessing.',
-        { question, facts: all }
+        'Classify this cricket question. Return only {"intent":"ID"} using a single literal ID from the list. IDs: top (top scorer), score (current score), wickets (wickets lost), rate (run rate), last (last over), chase (target or required rate), strike (batter on strike), bowling (best bowler), extras, boundaries, teams, unknown (unsupported). Never return a sentence or answer.',
+        { question, ids: Object.keys(all) }
       );
-      if (
-        typeof r.intent === 'string' &&
-        Object.hasOwn(all, r.intent) &&
-        (!intent || r.intent === intent)
-      ) {
-        intent = r.intent;
-        source = 'ai+scorecard';
-      }
-    } catch {
-      /* supported phrases still have a deterministic route */
+      const id = typeof r?.intent === 'string' ? r.intent.trim().toLowerCase() : '';
+      if (!Object.hasOwn(all, id)) throw Error('Invalid intent ID');
+      if (intent && id !== intent) throw Error('Conflicting intent ID');
+      intent = id;
+      source = 'ai+scorecard';
+    } catch (err) {
+      if (strict) throw err;
     }
   }
   if (!intent) return reject();
@@ -189,13 +224,23 @@ export function abusive(text) {
   const s = text
     .normalize('NFKC')
     .toLowerCase()
-    .replace(/[\u200b-\u200f]/g, '')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/\$/g, 's')
     .replace(/[@4]/g, 'a')
     .replace(/0/g, 'o')
     .replace(/1/g, 'i')
     .replace(/3/g, 'e');
-  return /\b(f+u+c+k+\w*|shit\w*|bitch\w*|assholes?|idiots?|morons?|stupid|bastards?|losers?|retards?|dumbass|scum|chutiya\w*|madarchod|bhenchod|behenchod|kill (you|yourself)|go die|you suck)\b/i.test(
-    s
+  if (/चूतिया|मादरचोद|बहनचोद|भोसड़ी|गांडू/.test(s)) return true;
+  if (/<\/?[a-z][^>]*>|(https?:\/\/\S+\s*){2,}|(\S{3,})(?:\s+\1){5,}/iu.test(s)) return true;
+  const compact = s.replace(/(?<=[a-z])[\p{P}\p{S}]+(?=[a-z])/gu, '');
+  const insults =
+    /\b(gandu|gaand[u]|bhosdike|harami|bewakoof|f+u+c+k+\w*|shit\w*|bitch\w*|assholes?|idiots?|morons?|stupid|bastards?|losers?|retards?|dumbass|scum|chutiya\w*|madarchod|bhenchod|behenchod|kill (you|yourself)|go die|you suck)\b/i;
+  return (
+    insults.test(s) ||
+    insults.test(compact) ||
+    insults.test(s.replace(/\b(?:[a-z]\s+){3,}[a-z]\b/g, (x) => x.replace(/\s/g, '')))
   );
 }
 export async function moderate(text, ai) {
@@ -251,6 +296,11 @@ function phrases(e) {
       [p + ' clears the boundary', p + ' adds six off ' + b],
     ],
   };
+  if (e.inningsEnded && !e.isLegal)
+    return [
+      slots[e.outcome][0],
+      [e.outcome === 'Nb' ? b + ' concedes a no-ball' : b + ' sends down a wide', 'The innings ends'],
+    ];
   return slots[e.outcome];
 }
 export function basicLine(e) {

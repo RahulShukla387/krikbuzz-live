@@ -1,15 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import {
-  Activity,
-  Bell,
-  BellRing,
-  ChartNoAxesColumn,
-  LogOut,
-  Radio,
-  Trophy,
-  UserRound,
-} from 'lucide-react';
+import { Activity, Bell, BellRing, ChartNoAxesColumn, Radio, Trophy, UserRound } from 'lucide-react';
 import { useMatch, api, path, saved } from './match';
 import { Hero, Feed, Scorecard, Leaders, clock } from './Score';
 import { Fans, Predict, Login } from './Fans';
@@ -17,6 +8,86 @@ import '@fontsource-variable/manrope';
 import '@fontsource/barlow-condensed/latin-700.css';
 import './style.css';
 
+function Profile({ auth, close, sign, notify, alerts }) {
+  const ref = React.useRef();
+  const [profile, set] = useState(null),
+    [message, status] = useState(''),
+    [busy, working] = useState(false);
+  async function action(route, body) {
+    working(true);
+    try {
+      const result = await api('/api/auth/' + route, body, auth.token);
+      if (route === 'logout') return sign(null);
+      if (route === 'profile') set(result);
+      if (route === 'resend') status('Code sent. Check your email within ten minutes.');
+      if (route === 'verify') {
+        set({ ...profile, verified: true });
+        status('Email verified.');
+      }
+    } catch (error) {
+      status(error.message);
+    } finally {
+      working(false);
+    }
+  }
+  useEffect(() => {
+    ref.current.showModal();
+    action('profile');
+  }, []);
+  return (
+    <dialog ref={ref} onCancel={close} aria-labelledby="profile-title">
+      <button className="close icon" aria-label="Close" onClick={close}>
+        ×
+      </button>
+      <h2 id="profile-title">{auth.user.name}</h2>
+      <p>
+        {auth.user.role} ·{' '}
+        {profile?.verified ? 'Email verified' : profile ? 'Email unverified' : 'Loading account…'}
+      </p>
+      {profile?.available && !profile.verified && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            action('verify', { code: e.target.elements.code.value });
+          }}
+        >
+          <button className="link" type="button" disabled={busy} onClick={() => action('resend', {})}>
+            Send verification code
+          </button>
+          <label>
+            Six-digit code
+            <input
+              name="code"
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              autoComplete="one-time-code"
+              required
+            />
+          </label>
+          <button className="primary" disabled={busy}>
+            Verify email
+          </button>
+        </form>
+      )}
+      <p role="status">{message}</p>
+      <button
+        className="demo"
+        onClick={() => {
+          close();
+          notify();
+        }}
+      >
+        {alerts ? 'Disable' : 'Enable'} wicket alerts
+      </button>
+      <button className="primary" disabled={busy} onClick={() => action('logout', {})}>
+        Sign out everywhere
+      </button>
+      <button className="link" onClick={() => sign(null)}>
+        Forget this tab
+      </button>
+    </dialog>
+  );
+}
 const nav = [
   ['Live match', Activity],
   ['Scorecard', ChartNoAxesColumn],
@@ -80,7 +151,7 @@ function App() {
     )
       return tell('Push notifications are unavailable here.');
     try {
-      if ((await Notification.requestPermission()) !== 'granted')
+      if (!alerts && (await Notification.requestPermission()) !== 'granted')
         return tell('Allow notifications in browser settings to receive wickets.');
       const reg = await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
@@ -134,15 +205,11 @@ function App() {
             >
               {alerts ? <BellRing /> : <Bell />}
             </button>
-            <button
-              className="signin"
-              title={auth ? 'Sign out' : 'Sign in'}
-              onClick={() => (auth ? sign(null) : login())}
-            >
+            <button className="signin" title={auth ? 'Profile' : 'Sign in'} onClick={login}>
               {auth ? (
                 <>
                   <span>{auth.user.name}</span>
-                  <LogOut />
+                  <UserRound />
                 </>
               ) : (
                 <>
@@ -220,17 +287,27 @@ function App() {
               <span>
                 <Radio size={15} /> Simulated cricket · No real match data
               </span>
-              <span>Krikbuzz Live · v1.0.0</span>
+              <span>Krikbuzz Live · v2.0.0</span>
             </footer>
           </>
         ) : (
           <div role="status" className="card empty">
-            {error || 'Connecting to the match…'}
+            {error || (
+              <>
+                <span className="skeleton" />
+                Connecting to the match…
+              </>
+            )}
             {error && <button onClick={retry}>Try again</button>}
           </div>
         )}
       </main>
-      {modal && <Login close={() => show(false)} success={sign} />}
+      {modal &&
+        (auth ? (
+          <Profile {...{ auth, sign, notify, alerts }} close={() => show(false)} />
+        ) : (
+          <Login demo={data?.demo} minimum={data?.minimum} close={() => show(false)} success={sign} />
+        ))}
       {notice && (
         <div className="toast" role="status">
           {notice}
@@ -239,5 +316,6 @@ function App() {
     </>
   );
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator)
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
 createRoot(document.getElementById('root')).render(<App />);

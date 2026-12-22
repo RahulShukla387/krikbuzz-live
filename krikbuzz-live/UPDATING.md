@@ -1,5 +1,12 @@
 # Update with Windows File Explorer
 
+## V1 to V2
+
+Stop every V1 worker first. Take a complete copy and database backup. Preserve the outer Git directory if your checkout contains an extra directory level. Merge the contents of the ZIP's krikbuzz-live directory into the directory containing package.json. V2 has no required source deletions. An unrelated empty package-lock.json outside the app root is unnecessary. Never remove it if another project uses it.
+
+Review admin settings before boot. Each worker must specify the same admin or no admin. Other V1 admins are demoted to fans and sessions revoked. Existing passwords still work. The database creates indexes and executes migration 2.0.0-void-unplayed once. It marks pending picks from closed innings void without deleting them. Back up and restore code and database together for rollback. Do not mix V1 writers with V2. Install Playwright Chromium once for UI tests. The V2 service worker replaces the previous shell.
+
+
 Keep **one working folder** named `krikbuzz-live` and one fresh competition repository. The ZIP file carries the version number. The folder inside stays the same across releases.
 
 ## First installation

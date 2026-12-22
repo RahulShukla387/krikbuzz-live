@@ -56,7 +56,7 @@ async function until(check) {
 }
 async function reset() {
   await Promise.all(
-    ['predictions', 'balls', 'limits', 'chat', 'highlights'].map((n) =>
+    ['aiJobs', 'predictions', 'balls', 'limits', 'chat', 'highlights'].map((n) =>
       store.db.collection(n).deleteMany({})
     )
   );
@@ -290,9 +290,50 @@ test('restart HTTP server and Mongo connection without losing sequence or sessio
   assert.equal((await app.tick(0)).seq, 2);
   assert.equal((await call(path + '/predictions', undefined, fan)).status, 200);
 });
+test('idle deliveries and highlights stay factual, connected viewers enable AI', async () => {
+  const calls = [];
+  const isolated = await start({
+    store,
+    secret,
+    admin,
+    ai: {
+      request(...args) {
+        calls.push(args);
+        return ai.request(...args);
+      },
+    },
+  });
+  const p = socket(0, isolated.url);
+  try {
+    await once(p.ws, 'open');
+    p.ws.close();
+    await once(p.ws, 'close');
+    await reset();
+    for (let i = 0; i < 10; i++) await isolated.tick('W');
+
+    const live = socket(0, isolated.url);
+    try {
+      await until(() => live.seq().length === 10);
+      assert.equal(calls.length, 0);
+      assert.ok(
+        live.messages
+          .filter((m) => m.type === 'ball')
+          .every((m) => m.source === 'scorecard' && m.commentary)
+      );
+      assert.equal((await store.reports.findOne({ cycleId: 1, innings: 1 })).source, 'scorecard');
+      await isolated.tick(0);
+      await until(() => live.messages.some((m) => m.type === 'commentary' && m.seq === 11));
+      assert.equal(calls.length, 1);
+    } finally {
+      live.ws.terminate();
+    }
+  } finally {
+    await isolated.close();
+  }
+});
 test('end-of-innings highlights and continuous sequence after a new match', async () => {
   await reset();
-  for (let i = 0; i < 10; i++) await app.tick('W');
+  for (let i = 0; i < 10; i++) await app.tick('W', { forceAI: true });
   await app.tick(1);
   await app.tick(2);
   const snap = (await call(path + '/snapshot')).data;

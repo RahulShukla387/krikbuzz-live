@@ -63,7 +63,7 @@ export function draw(random = Math.random) {
   return weighted[Math.floor(random() * weighted.length)];
 }
 export const overs = (n) => Math.floor(n / 6) + '.' + (n % 6);
-export const rate = (runs, balls) => (balls ? Number(((6 * runs) / balls).toFixed(2)) : 0);
+export const rate = (runs, balls) => (balls ? Math.round((600 * runs) / balls) / 100 : 0);
 export function bucketFor(n) {
   if (!Number.isSafeInteger(n) || n < 0) throw new RangeError('Invalid runs');
   return n <= 5 ? buckets[0] : n <= 10 ? buckets[1] : buckets[2];

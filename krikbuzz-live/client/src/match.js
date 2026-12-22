@@ -80,19 +80,29 @@ export function useMatch() {
       if (quit) return;
       setStatus(navigator.onLine ? 'Reconnecting' : 'Offline');
       clearTimeout(timer);
-      timer = setTimeout(connect, delay);
+      timer = setTimeout(connect, delay + Math.random() * delay * 0.4);
       delay = Math.min(delay * 1.5, 6000);
     }
     async function connect() {
       if (quit || updating) return;
       updating = true;
       try {
+        const snap = await api(path + '/snapshot');
+        if (quit) return;
+        let pendingRefresh = last !== null;
         if (last === null) {
-          const snap = await api(path + '/snapshot');
-          if (quit) return;
           last = snap.state.seq;
           setData({ ...snap, seen: Date.now() });
           setError('');
+        } else {
+          setData((old) => ({
+            ...old,
+            messages: snap.messages,
+            provider: snap.provider,
+            pushKey: snap.pushKey,
+            demo: snap.demo,
+            minimum: snap.minimum,
+          }));
         }
         const url = new URL('/ws', location.href);
         url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -118,7 +128,21 @@ export function useMatch() {
             setError('');
             delay = 600;
           }
-          setData((d) => ({ ...update(d, e), seen: Date.now() }));
+          const refresh =
+            pendingRefresh &&
+            e.type === 'state' &&
+            e.state.seq >= snap.state.seq &&
+            e.state.cycleId === snap.state.cycleId;
+          if (refresh) pendingRefresh = false;
+          setData((d) => {
+            const updated = update(d, e);
+            if (e.type !== 'state') return updated;
+            return {
+              ...updated,
+              seen: Date.now(),
+              ...(refresh ? { reports: snap.reports, leaderboard: snap.leaderboard } : {}),
+            };
+          });
         };
         ws.onclose = (e) => {
           if (e.code === 1008) last = null;
@@ -161,6 +185,6 @@ export function useMatch() {
         JSON.stringify({ ...data, messages: [], leaderboard: [], recent: data.recent.slice(0, 24) })
       );
     } catch {}
-  }, [data, status]);
+  }, [data?.seen, status]);
   return { data, status, error, retry: () => retry((x) => x + 1) };
 }

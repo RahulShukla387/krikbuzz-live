@@ -10,10 +10,13 @@ import {
   X,
   ArrowRight,
 } from 'lucide-react';
+import { passwordProblem } from './password';
 import { api, path } from './match';
 import { clock, ordinal } from './Score';
 
-export function Login({ close, success }) {
+export function Login({ close, success, demo, minimum = 15 }) {
+  const [password, setPassword] = useState('');
+  const problem = passwordProblem(password, minimum);
   const [signup, setSignup] = useState(false),
     [error, err] = useState(''),
     [busy, setBusy] = useState(false);
@@ -43,7 +46,16 @@ export function Login({ close, success }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          send(Object.fromEntries(new FormData(e.target)));
+          const body = Object.fromEntries(new FormData(e.target));
+          if (signup) {
+            if (!body.name.trim() || /[<>\p{Cc}\p{Cf}]/u.test(body.name))
+              return err('Enter a valid display name.');
+            const issue = passwordProblem(body.password, minimum);
+            if (issue) return err(issue);
+            if (body.confirm !== body.password) return err('Passwords must match.');
+            delete body.confirm;
+          }
+          send(body);
         }}
       >
         {signup && (
@@ -54,7 +66,7 @@ export function Login({ close, success }) {
         )}
         <label>
           Email
-          <input name="email" type="email" required autoComplete="email" />
+          <input name="email" type="email" maxLength={254} required autoComplete="email" />
         </label>
         <label>
           Password
@@ -62,19 +74,37 @@ export function Login({ close, success }) {
             name="password"
             type="password"
             required
-            minLength={8}
+            minLength={signup ? minimum : 8}
+            onChange={(e) => setPassword(e.target.value)}
             maxLength={72}
-            placeholder="At least 8 characters"
+            placeholder={signup ? 'At least ' + minimum + ' characters' : 'Enter your password'}
             autoComplete={signup ? 'new-password' : 'current-password'}
           />
         </label>
+        {signup && (
+          <>
+            <small aria-live="polite">
+              {problem || (password.length >= 20 ? 'Long passphrase' : 'Meets password requirements')}
+            </small>
+            <label>
+              Confirm password
+              <input
+                type="password"
+                autoComplete="new-password"
+                name="confirm"
+                required
+                maxLength={72}
+              />
+            </label>
+          </>
+        )}
         {error && <p role="alert">{error}</p>}
         <button disabled={busy} className="primary">
           {busy ? 'Please wait…' : signup ? 'Create account' : 'Sign in'}
           <ArrowRight size={17} />
         </button>
       </form>
-      {!signup && (
+      {!signup && demo && (
         <button
           className="demo"
           disabled={busy}
@@ -166,9 +196,13 @@ export function Predict({ data, w, token, login, offline, picks, reload }) {
       </button>
       {error && <div role="alert">{error}</div>}
       <div className="hint">
-        {latest
-          ? 'Over ' + latest.over + ' • ' + latest.runs + ' runs • +' + latest.points + ' points'
-          : 'Exact pick +10 pts  ·  Adjacent pick +3 pts'}
+        {latest?.status === 'void'
+          ? 'Over ' + latest.over + ' · Voided because the innings ended'
+          : latest
+            ? 'Over ' + latest.over + ' • ' + latest.runs + ' runs • +' + latest.points + ' points'
+            : locked
+              ? 'Pending · Waiting for the over to finish'
+              : 'Open · Exact pick +10 pts  ·  Adjacent pick +3 pts'}
       </div>
     </section>
   );
@@ -208,15 +242,16 @@ export function Fans({ data, token, login, offline }) {
   }
   function voice() {
     if (listening) return mic.current.stop();
-    const m = (mic.current = new Speech());
-    m.lang = 'en-IN';
-    m.onresult = (e) => edit(e.results[0][0].transcript.slice(0, 280));
-    m.onerror = () => err('Speech unavailable. Type your question instead.');
-    m.onend = () => listen(false);
     try {
-      m.start();
+      const m = (mic.current = new Speech());
+      m.lang = 'en-IN';
+      m.onresult = (e) => edit(e.results[0][0].transcript.slice(0, 280));
+      m.onerror = () => err('Speech unavailable. Type your question instead.');
+      m.onend = () => listen(false);
       listen(true);
+      m.start();
     } catch {
+      listen(false);
       err('Microphone unavailable.');
     }
   }
@@ -328,7 +363,7 @@ export function Fans({ data, token, login, offline }) {
           </button>
         )}
         <button
-          disabled={busy || offline || !input.trim()}
+          disabled={busy || offline || listening || !input.trim()}
           aria-label="Send"
           type="submit"
           className="send"
@@ -338,7 +373,13 @@ export function Fans({ data, token, login, offline }) {
       </form>
       <div className="hint">
         {data.provider ? 'AI enabled · ' + data.provider : 'Local rules · AI off'}
-        {!ask ? ' · Moderated chat' : ''}
+        {!ask
+          ? ' · Moderated chat'
+          : !Speech
+            ? ' · Voice unavailable. Type instead.'
+            : listening
+              ? ' · Listening…'
+              : ' · Review before sending'}
       </div>
     </section>
   );

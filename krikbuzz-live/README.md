@@ -1,8 +1,10 @@
-# Krikbuzz Live
+# Krikbuzz Live 2.0.0
 
-A simulated India–Australia T20 with a persistent ball feed, predictions, standings, moderated fan chat and match questions. This is version 1.0.0 of the India AI Open Full Stack Developer Build project. All players and match events are fictional.
+An always-running simulated India–Australia T20 match centre. React, Vite, Express, Node, native WebSockets, the MongoDB driver and optional Redis serve a live scoreboard, over predictions, moderated chat and grounded AI questions.
 
-**Local build verified.** Before submitting, connect an actual model, deploy an always-on service and verify both the public link and the live AI responses. See [test evidence](docs/TEST-REPORT.md), [design and trade-offs](ARCHITECTURE.md), [update instructions](UPDATING.md) and the [walkthrough](docs/WALKTHROUGH.md).
+**Release candidate.** See [V2 results](docs/TEST_REPORT.md), [traceability](docs/REQUIREMENTS_TRACEABILITY.md) and [deployment](docs/DEPLOYMENT.md). The original dashboard images are absent from this checkout. The supplied requirements disagree on cadence. U04 defaults to 4,500 ms. Set SIM_INTERVAL_MS=2500 to aim for the stricter three-second target.
+
+All players and match events are fictional. Review the [design](ARCHITECTURE.md), [updates](UPDATING.md) and [walkthrough](docs/WALKTHROUGH.md).
 
 ## Start on Windows
 
@@ -42,9 +44,13 @@ AI_API_KEY=replace_with_your_own_key
 
 An optional `AI_MODEL` overrides the default for a compatible account model. For example, Groq also lists `openai/gpt-oss-120b`. Remove an override before switching providers. Account availability, quotas and prices vary.
 
-**Budget warning.** While running, one simulator tries a commentary request every 2.5 seconds, about 34,560 requests per day before chat, questions and summaries. Set a provider spending cap and check rate limits before adding a live key. The test suite makes no hosted AI calls. The separate `npm run check:ai` command makes real requests for a sample ball, a question and moderation. It exits unsuccessfully if the provider does not return usable responses. Keep the key server-side. Never add keys to a `VITE_` variable, a screenshot, a commit or the example file.
+**Budget controls.** Leave AI_PROVIDER and AI_API_KEY blank for local mode. AI_MODEL can select gemini-3.5-flash-lite on Gemini. Use npm run check:ai for three real calls outside application budgets. The test suite uses fake transports. Run it against no live accounts. Production secrets belong in the hosting secret manager.
 
-**What goes to a provider.** Only ball facts and allowed phrases, match facts with the question, chat text for moderation, or a list of innings highlights. Avoid sending personal information in chat. No signup email, password, JWT or admin credential is included in a model request.
+Automatic balls continue even with zero viewers. The server stores factual templates and local highlights when idle. Live commentary at 4,500 ms averages 13.33 calls/minute, up to 14 in a rolling minute, before chat and Q&A. At 500 requests, constant viewing can exhaust a daily allowance in about 37.5 minutes. Configure AI_RPM and AI_RPD for your actual plan. Defaults are 15 and 500 across servers sharing a database. AI_DAILY_CENTS and AI_MAX_CALL_CENTS together cap attempts by a conservative per-call estimate. Set provider billing limits separately. Optional AI_BACKUP_PROVIDER, AI_BACKUP_KEY and AI_BACKUP_MODEL enable failover. If capacity runs out, commentary and Q&A keep verified text and configured moderation defers with HTTP 503.
+
+## Database and accounts
+
+Use Configure-Database.cmd after npm ci, or set MONGODB_URI in .env to a local replica-set URI or Atlas URI including a database name. Remove it to use automatic MongoDB. Run npm run check:db. Configure-AI.cmd opens the private settings file. Never commit it. PASSWORD_MIN defaults to 15 with a 72-byte bcrypt ceiling. Optional RESEND_API_KEY and EMAIL_FROM enable supplementary ownership checks in Profile. Registration returns a token immediately.
 
 ## Test logins and access
 
@@ -56,18 +62,20 @@ An optional `AI_MODEL` overrides the default for a compatible account model. For
 
 The shared fan is a public test fixture. All people using it share the same pending picks, chat limits and ranking. Prefer distinct signups for testing. Production does not create a default administrator. Set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` in hosting secrets before first boot if you need an admin. Reserve that email before opening registration. Never publish the admin login. Signup ignores client role claims. Admins have an additional simulate button.
 
+The public demo credentials apply locally. Production defaults to DEMO_FAN=false. Prefer independent signups. Only the configured administrator retains privileges. Keep admin settings consistent across workers.
+
 ## Feature status
 
 | Area | V1 behaviour |
 | --- | --- |
 | M1 | Signup and sign-in, bcrypt, 12-hour bearer JWTs, server-loaded roles and fan/admin checks. |
-| M2 | `demo` generates a ball every 2.5 s under normal operation. MongoDB persists scores and a globally increasing delivery sequence across loops. |
+| M2 | `demo` generates a ball every 4.5 s under normal operation. MongoDB persists scores and a globally increasing delivery sequence across loops. |
 | M3 | Native WebSocket delivery, REST recovery and ordered reconnect. A separate state packet follows a live ball or a completed replay. |
 | M4 | One prediction per fan and target over. First delivery locks it, including a wide. Settlement awards 10, 3 or 0. Live top 100 per match cycle. |
 | M5 | Server-controlled rolling limit of five submissions in ten seconds, rule filter and model moderation. Abusive text returns 422. Rate limit returns 429. An unavailable configured moderator returns 503. |
-| M6 | Immediate factual fallback for every ball. Background model composes one line from controlled phrases. Q&A routes to stored facts and refuses unsupported questions. Hosted responses need separate verification. |
+| M6 | Immediate factual fallback for every ball. Background model composes one line from controlled phrases. Q&A routes to stored facts and refuses unsupported questions. Gemini smoke checks passed locally. |
 | M7 | Mobile and desktop layouts, keyboard access, form labels, loading and offline states, automated tests. |
-| G1 | Redis Pub/Sub between two hubs tested locally. Run exactly one automatic simulator across all instances. |
+| G1 | Redis Pub/Sub between two hubs tested locally. Eligible workers coordinate using a MongoDB lease. |
 | G2 | Three highlights per completed innings. The model selects and orders verified statements. Without AI the scorecard supplies three highlights. |
 | Bonuses | Offline scorecard reload verified in Chromium. Voice input depends on browser speech recognition. Web Push needs a supported browser, permission and a working push service. Real microphone and background delivery remain unverified. |
 
@@ -95,24 +103,26 @@ Additional helpers are `GET /api/matches/demo/snapshot` for first paint, `GET /a
 
 ## Verification
 
-```sh
-npm test
-npx playwright install chromium
-npm run test:browser
-npm run load -- http://127.0.0.1:3000 60 10
-npm run check:ai
-```
+Run from krikbuzz-live in PowerShell or CMD. Node 22.13 or later required. Chromium is needed for the full UI suite.
 
-The first two test suites boot isolated servers and use no real credentials. The load command needs a running service. Run it only on your own local or deployed URL. The last command requires the two AI values. To include the additional Redis integration case, set `TEST_REDIS_URL` in your shell to a dedicated local Redis instance before `npm test`. See [the test report](docs/TEST-REPORT.md).
+~~~powershell
+npm ci
+npx playwright install chromium
+npm run build
+npm test
+npm run test:unit
+npm run test:integration
+npm run test:browser
+npm run test:audit
+npm run check:ai
+npm run check:db
+~~~
+
+For a running local instance use npm run load -- http://127.0.0.1:3000 50 10. See [test report](docs/TEST_REPORT.md) for the optional Redis environment and detailed results.
 
 ## Deployment
 
-1. Use a persistent Node host with HTTPS, WebSocket upgrades and an always-running process. A Dockerfile is included. With native Node hosting, run `npm ci && npm run build` and use `npm start`. Serve React, REST and WebSocket on the same origin.
-2. Set `NODE_ENV=production`, a private `MONGODB_URI` including a database name on an Atlas cluster or replica set, and a stable, random `JWT_SECRET` of at least 32 characters. Generate one privately with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`. Store values in the host's secrets panel. The host sets `PORT` or the app uses 3000.
-3. Add `AI_PROVIDER` and `AI_API_KEY`, verify access and budget. Optionally generate deployment push keys with `npm run keys:push` and store both keys plus `PUSH_CONTACT` as an actual mailto address. Use the same keys on all instances.
-4. For two hubs set the same `REDIS_URL`, database, credentials and secrets on both. Set `SIMULATOR=false` on the second service only. Place the instances behind a WebSocket-aware load balancer. The default one-process setup needs no Redis.
-5. Confirm the demo advances from an incognito window, sign up two fans, test replay, check AI output and run the load script against the actual URL. Monitor disk growth, provider quota, downtime and logs through 31 January 2027. One match creates about 34,560 ball documents daily. Plan capacity for roughly 1.45 million deliveries over 42 days, plus indexes, chat and users.
-6. Keep your own fresh public GitHub repository and real development history. Confirm every item in [the submission checklist](docs/WALKTHROUGH.md) before locking your links.
+Use npm ci, npm run build and npm start on an always-on host. NODE_ENV=production requires a replica-set MONGODB_URI and stable JWT_SECRET. Configure the hosting root to the folder containing this file. See [deployment steps](docs/DEPLOYMENT.md).
 
 ## Troubleshooting
 
@@ -124,4 +134,5 @@ The first two test suites boot isolated servers and use no real credentials. The
 
 ## AI usage log
 
-On 21 December 2026, ChatGPT/Codex helped interpret the supplied brief, design the data model, implement the V1 client, server and tests, troubleshoot MongoDB startup, update the driver after a dependency audit and verify the local build. The participant must personally review, adapt and understand this work. The test transport simulated hosted model responses. No live API key was used. Runtime models are limited to language tasks. The server owns scorekeeping, authentication, prediction locks and points. Maintain the [usage log](docs/AI_USAGE.md) with real follow-up work and evidence.
+ChatGPT/Codex assisted with V1 and the V2 changes, code, testing and documentation. See the [AI assistance record](docs/AI_USAGE_LOG.md). The participant should review and explain the submitted work.
+Historical note: On 21 December 2026, ChatGPT/Codex helped interpret the supplied brief, design the data model, implement the V1 client, server and tests, troubleshoot MongoDB startup, update the driver after a dependency audit and verify the local build. The participant must personally review, adapt and understand this work. The test transport simulated hosted model responses. No live API key was used. Runtime models are limited to language tasks. The server owns scorekeeping, authentication, prediction locks and points. Maintain the [usage log](docs/AI_USAGE.md) with real follow-up work and evidence.

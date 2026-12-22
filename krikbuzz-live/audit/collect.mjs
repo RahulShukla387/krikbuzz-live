@@ -1,30 +1,92 @@
-import fs from 'node:fs'
-import {advance,fresh,outcomes} from '../server/src/engine.js'
-let file='audit/TEST_RESULTS.csv',rows=fs.readFileSync(file,'utf8').trim().split(/\r?\n/).filter(x=>!/^"[EB]/.test(x))
-let rates=0
-rows=rows.map(line=>line.replace(/"LCG (\d+)","consistent","(\d+)","FAIL"/,(_,seed,j)=>{
- let z=+seed,s=fresh()
- for(let k=0;k<+j;k++){z=(Math.imul(1664525,z)+1013904223)>>>0;s=advance(s,outcomes[z%(seed%2?9:6)]).state}
- let f=s.frame,n=Math.round(600*f.runs/f.legalBalls)/100
- if(n===f.runRate)throw Error('not rounding')
- rates++
- return '"LCG '+seed+' delivery '+j+'","half up '+n+'","'+f.runRate+' ('+f.runs+' runs off '+f.legalBalls+')","FAIL"'
-}))
-let b=fs.readFileSync('audit/retry.log'),text=b.toString(b[0]===255?'utf16le':'utf8')
-for(let [,ok,id,name,ms] of text.matchAll(/^(ok|not ok) (\d+) - (.+)\r?\n  ---\r?\n  duration_ms: ([\d.]+)/gm))
-rows.push('"E'+id+'","existing","'+name.replaceAll('"','""')+'","test assertions hold","'+ok+'","'+(ok==='ok'?'PASS':'FAIL')+'","'+ms+'"')
-if(rows.length!==1432)throw Error(String(rows.length))
-let index=0
-for(let [name,expected,reason] of [
-['Redis integration','cross-worker fanout','no local Redis service'],
-['Atlas failover','transactions resume','no isolated Atlas'],
-['public WSS','50 clients under 1s','no authorized deployment'],
-['voice hardware','transcript from microphone','no device session'],
-['wicket delivery','browser receives push','no external subscription'],
-['Groq live','verified output','no configured key'],
-['OpenRouter live','verified output','no configured key'],
-['Configure-AI.cmd','editor launch','private file GUI intentionally skipped'],
-['slow consumer soak','bounded memory','extended soak skipped']
-])rows.push('"B'+(++index)+'","coverage","'+name+'","'+expected+'","'+reason+'","'+(index>7?'SKIPPED':'BLOCKED')+'",""')
-fs.writeFileSync(file,rows.join('\n')+'\n')
-console.log('rate discrepancies',rates,'records',rows.length-1)
+import fs from 'node:fs';
+const dir = 'audit/results/';
+const raw = fs.readFileSync('audit/release.log');
+const tap = raw.toString(raw[0] === 255 ? 'utf16le' : 'utf8');
+const audit = fs
+  .readFileSync(dir + 'TEST_RESULTS.csv', 'utf8')
+  .trim()
+  .split(/\r?\n/);
+const rows = ['id,category,case,expected,actual,status,ms,requirement'];
+function requirement(name) {
+  const tag = name.match(/^(M[1-7]|G[12]|B[123]) /)?.[1];
+  if (tag) return tag;
+  if (/push|notification/i.test(name)) return 'B1';
+  if (/auth|login|password|email|signup|bearer|sign in|role|JWT|admin|simulate|profile/i.test(name))
+    return 'M1';
+  if (/chat|moder|abuse|insult|filter|rolling|message|spam/i.test(name)) return 'M5';
+  if (/highlight|summary/i.test(name)) return 'G2';
+  if (/points|prediction|lock over|pick|settle|race|leaderboard|window|over start|void/i.test(name))
+    return 'M4';
+  if (/Redis/i.test(name)) return 'G1';
+  if (/WS|socket|replay|cursor|history|client|load |reconnect|buffer/i.test(name)) return 'M3';
+  if (
+    /engine|match|rate|wicket|T20|over|innings|property|restart|Mongo|transition|scheduler|runs|delivery|pair after|simulation/i.test(
+      name
+    )
+  )
+    return 'M2';
+  if (
+    /ask|AI|refuse|intent|stored facts|provider|commentary|adapter|config|key|scorer|player|batter|bowler|unknown named|Australia|India score|chase/i.test(
+      name
+    )
+  )
+    return 'M6';
+  return 'M7';
+}
+for (const line of audit.slice(1)) {
+  const name = line.split('","').slice(1, 3).join(' ');
+  rows.push(line + ',' + requirement(name));
+}
+let count = 0;
+for (const [, ok, id, name, ms] of tap.matchAll(
+  /^(ok|not ok) (\d+) - (.+)\r?\n  ---\r?\n  duration_ms: ([\d.]+)/gm
+)) {
+  count++;
+  const area = requirement(name);
+  const group = /^(M[1-7]|G[12]|B[123]) /.test(name) ? 'V2' : 'Node';
+  rows.push(
+    '"E' +
+      id +
+      '","' +
+      group +
+      '","' +
+      name.replaceAll('"', '""') +
+      '","test assertions hold","' +
+      ok +
+      '","' +
+      (ok === 'ok' ? 'PASS' : 'FAIL') +
+      '","' +
+      ms +
+      '",' +
+      area
+  );
+}
+if (count !== Number(tap.match(/^# tests (\d+)/m)?.[1])) throw Error('Incomplete TAP');
+let index = 0;
+for (const [area, name, expected, reason] of [
+  ['M7', 'Atlas failover', 'transactions resume', 'no isolated Atlas'],
+  ['M3', 'public WSS', '50 clients under 1s', 'no authorized deployment'],
+  ['B3', 'voice hardware', 'transcript from microphone', 'no device session'],
+  ['B1', 'wicket delivery', 'browser receives push', 'no external subscription'],
+  ['M6', 'Groq live', 'verified output', 'no configured key'],
+  ['M6', 'OpenRouter live', 'verified output', 'no configured key'],
+  ['M1', 'Email delivery', 'send through configured provider', 'no email service configuration'],
+  ['M7', 'Configure-AI.cmd', 'editor launch', 'private file GUI intentionally skipped'],
+  ['M3', 'slow consumer soak', 'bounded memory', 'extended soak skipped'],
+])
+  rows.push(
+    '"B' +
+      ++index +
+      '","coverage","' +
+      name +
+      '","' +
+      expected +
+      '","' +
+      reason +
+      '","' +
+      (index > 7 ? 'SKIPPED' : 'BLOCKED') +
+      '","",' +
+      area
+  );
+fs.writeFileSync(dir + 'ALL_RESULTS.csv', rows.join('\n') + '\n');
+console.log('cases', count, 'audit', audit.length - 1, 'records', rows.length - 1);

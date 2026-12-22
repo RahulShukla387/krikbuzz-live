@@ -6,7 +6,7 @@ Krikbuzz Live is one Node application with independently testable modules. React
 
 ```mermaid
 flowchart TD
-  A["2.5 second simulator"] --> B["Pure scoring engine"]
+  A["Fenced simulator, default 4.5 seconds"] --> B["Pure scoring engine"]
   P["Authenticated fan prediction"] --> C["MongoDB transaction"]
   B --> C
   C --> D["Match, ball and prediction records"]
@@ -61,12 +61,25 @@ There is no separate mutable points counter. A sum over settled predictions prod
 
 **Locking.** A transaction inserting a prediction increments a revision on the same match document updated by the simulator. If the first delivery races the prediction, one transaction retries against the committed state. A unique index catches two requests from one fan. Prediction targets use one-based innings and over. The browser sends the cycle ID as an additional stale-tab check.
 
-**Recovery.** The first page request fetches a recent snapshot. The browser then opens `/ws?matchId=demo&since=N`. The hub registers the connection before reading the database high-water mark. It sends stored deliveries from N+1 through that value in order. If another delivery arrives, the highest pending sequence advances. The hub repeats the missing range read before resuming direct broadcasts. MongoDB is the replay buffer, so a long catch-up does not require a long per-socket array. A gap triggers recovery, a duplicate is ignored, and very slow sockets are disconnected so they can replay. The browser keeps a rolling view of 100 balls. A full reload starts with a fresh snapshot. Chat and rankings do not have their own replay cursors. Reopening the page refreshes those panels after a long disconnect.
+**Recovery.** The first page request fetches a recent snapshot. The browser then opens `/ws?matchId=demo&since=N`. The hub registers the connection before reading the database high-water mark. It sends stored deliveries from N+1 through that value in order. If another delivery arrives, the highest pending sequence advances. The hub repeats the missing range read before resuming direct broadcasts. MongoDB is the replay buffer, so a long catch-up does not require a long per-socket array. A gap triggers recovery, a duplicate is ignored, and very slow sockets are disconnected so they can replay. The browser keeps a rolling view of 100 balls. A full reload starts with a fresh snapshot. Reconnect refreshes chat, reports and rankings through the snapshot before resuming the delivery cursor. Reopening the page refreshes those panels after a long disconnect.
 
 **Model boundary.** The live ball is persisted with a factual template before AI is scheduled. Each language call has a timeout. At most 12 requests are active in a process. Invalid replies, overload or provider failures preserve the template. Successful commentary is assembled from provider-selected, ball-specific phrases and updated by sequence. It cannot introduce a new statistic. The Q&A layer computes named scorecard facts, rejects unsupported topics and uses a model only to choose a fact identifier. An unknown ID cannot execute code or query the database. A wrong intent classification can still return an irrelevant fact. Highlights select three distinct verified lines. A configured moderator must explicitly approve a message. A failed or malformed moderation response returns 503. Without credentials only the local rule filter runs.
 
+## V2 coordination and recovery
+
+The configured admin identity is reconciled at startup. Signup and login issue 12-hour HS256 tokens with user ID and session version. Requests reload the account. Logout increments its version. Optional email codes use an HMAC digest and a conditional one-time write.
+
+A MongoDB lease on matches uses database time, renewable expiry, owner ID and an increasing fence. The transaction checks the fence, expiry and next due time while replacing state. An old automatic writer cannot commit a stale delivery. Eligible peers compete again after expiry or release. SIMULATOR=false disables candidacy. Admin simulation is an intentional manual delivery. GET /api/ready checks commit age. Health remains a Mongo ping.
+
+The unique ball key provides replay. Socket initialization coalesces concurrent state reads. There are 24 concurrent replay readers, 128-document cursor batches, admission limits, bounded socket output and no forced history truncation. HTTP history is streamed with a 32-reader cap. Redis pub/sub carries fanout and short-lived audience presence. A 2.5 s repair poll covers missed deliveries. Chat combines Redis sorted-set limiting with a shared Mongo window during outages. Non-ball panels reload on browser reconnection.
+
+Transactions void unplayed future picks at innings end. Final partial overs score their actual runs. Void picks count for neither total nor plays. The migration marker records the one-time historical backfill. New indexes cover cycle snapshots, personal picks and ranking scans. Run rates round half up at hundredths using integer counts.
+
+A delivery with viewers queues a unique aiJobs record in its transaction. Idle deliveries get templates. Four workers per process claim due jobs, with a 30 s lease, three attempts, a two-minute TTL and up to 128 unexpired jobs. The unique sequence and conditional source update guard duplicate publication. A crash during external I/O can cause a repeated provider call. Summaries use three server facts and a unique innings index. Summary generation is best effort after commit. IDs for Ask the Match are classified separately from numeric text. Provider cooldowns and atomic Mongo request budgets bound usage. A configured moderator must approve or the message is deferred.
+
 ## Trade-offs and operational limits
 
+At 1,000 fans the single prediction revision and simultaneous replay reads are contention candidates. At 10,000, measure full snapshot traffic, CPU, and standings aggregation. At 100,000, 1 KB alone implies 100 MB per delivery. Partition fanout, switch to deltas, precompute standings, and benchmark slow clients before making capacity claims. The modular monolith keeps transactions local at hackathon scale. The browser stores public scores locally and tokens in session storage.
 - The native MongoDB driver keeps transactions explicit. The replica set requirement adds local setup, handled by a real MongoDB subprocess with a persistent data directory. Use a managed replica set in production.
 - Native WebSockets accept a plain browser client. Per-socket state, replay, heartbeats and backpressure are owned by the hub.
 - One process suits the evaluator's 50-client baseline. The second instance subscribes to Redis. Redis does not retain replay history. A periodic cursor check repairs gaps in ball delivery on Redis installations. There is no automatic leader election. Run one simulator, and promote a follower manually after stopping a failed leader.

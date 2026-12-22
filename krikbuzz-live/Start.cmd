@@ -20,6 +20,7 @@ copy /Y "package-lock.json" "node_modules\.kb-lock" >nul
 echo Building the web app...
 call npm run build
 if errorlevel 1 goto failed
+echo Production needs MONGODB_URI and JWT_SECRET. Check /api/ready after the first ball.
 echo Starting the database. The first run downloads MongoDB.
 echo Open the local address printed below when the server is ready. Press Ctrl+C to stop.
 node server\src\main.js

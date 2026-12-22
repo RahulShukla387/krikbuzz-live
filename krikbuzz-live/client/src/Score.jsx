@@ -280,7 +280,7 @@ export function Scorecard({ data }) {
                       </td>
                       <td>{b.runs}</td>
                       <td>{b.wickets}</td>
-                      <td>{b.balls ? ((6 * b.runs) / b.balls).toFixed(2) : '–'}</td>
+                      <td>{b.balls ? (Math.round((600 * b.runs) / b.balls) / 100).toFixed(2) : '–'}</td>
                     </tr>
                   ) : null
                 )}
@@ -347,7 +347,7 @@ export function Leaders({ data, user, picks }) {
                 <th>Match · Innings · Over</th>
                 <th>Pick</th>
                 <th>Runs</th>
-                <th>Pts</th>
+                <th>Result</th>
               </tr>
             </thead>
             <tbody>
@@ -358,7 +358,15 @@ export function Leaders({ data, user, picks }) {
                   </td>
                   <td>{p.bucket}</td>
                   <td>{p.runs ?? '–'}</td>
-                  <td>{p.points ?? 'Open'}</td>
+                  <td>
+                    {p.status === 'void'
+                      ? 'Voided'
+                      : p.points == null
+                        ? 'Pending'
+                        : (p.points === 10 ? 'Correct' : p.points === 3 ? 'Adjacent' : 'Incorrect') +
+                          ' +' +
+                          p.points}
+                  </td>
                 </tr>
               ))}
             </tbody>

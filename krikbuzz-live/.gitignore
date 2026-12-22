@@ -4,6 +4,11 @@
 .local/
 node_modules/
 client/dist/
+test-results/
+playwright-report/
+audit/results/
+*.tmp
+.cache/
 coverage/
 *.log
 *.zip

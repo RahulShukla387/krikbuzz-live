@@ -1,19 +1,31 @@
 import { existsSync } from 'node:fs';
-import { provider } from '../server/src/ai/provider.js';
+import { provider, safeReason } from '../server/src/ai/provider.js';
 import { advance, fresh } from '../server/src/engine.js';
 import { commentary, moderate, ask } from '../server/src/ai/match.js';
-if (existsSync('.env')) process.loadEnvFile();
-const ai = provider();
-if (!ai) throw Error('Fill AI_PROVIDER and AI_API_KEY in .env first.');
-const { state, event } = advance(fresh(), 4);
+let ai;
 try {
-  console.log(ai.id, ai.model, await commentary(event, ai));
-  const answer = await ask(state, 'Who is the top scorer?', ai);
-  if (answer.source !== 'ai+scorecard' || !(await moderate('Nice boundary!', ai))) throw Error();
-  console.log(answer.answer, 'Moderation and routing passed.');
+  if (existsSync('.env')) process.loadEnvFile();
+  ai = provider();
+  if (!ai) throw Error();
 } catch {
-  console.error(
-    'AI check failed. Verify the model, provider key, account quota and network. No secrets printed.'
-  );
-  process.exitCode = 1;
+  console.error('configuration failed — check AI_PROVIDER and AI_API_KEY');
+  process.exit(1);
 }
+const { state, event } = advance(fresh(), 4);
+async function check(step, run) {
+  try {
+    await run();
+    console.log(ai.id, step, 'passed');
+  } catch (err) {
+    console.error(step, 'failed —', safeReason(err));
+    process.exitCode = 1;
+  }
+}
+await check('commentary', () => commentary(event, ai));
+await check('ask', async () => {
+  const result = await ask(state, 'Who is the top scorer?', ai, { strict: true });
+  if (result.source !== 'ai+scorecard') throw Error('Unexpected fallback');
+});
+await check('moderation', async () => {
+  if (!(await moderate('Nice boundary!', ai))) throw Error('Message rejected');
+});

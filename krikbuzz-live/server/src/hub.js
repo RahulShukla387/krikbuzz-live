@@ -21,6 +21,26 @@ export async function hub(server, store, redisUrl) {
     }
     ws.send(data);
   };
+  // Coalesce simultaneous snapshot reads without retaining a stale cursor between bursts.
+  let reading,
+    readingCount = 0;
+  const waiting = [];
+  function highWater() {
+    return (reading ??= store.current().finally(() => {
+      reading = null;
+    }));
+  }
+  async function historySlot() {
+    if (readingCount < 24) {
+      readingCount++;
+      return;
+    }
+    await new Promise((resolve) => waiting.push(resolve));
+  }
+  function releaseSlot() {
+    if (waiting.length) waiting.shift()();
+    else readingCount--;
+  }
   async function replay(ws, p) {
     if (p.busy) return;
     p.busy = true;
@@ -29,24 +49,34 @@ export async function hub(server, store, redisUrl) {
       // While busy, a newer live sequence raises target. Re-read the missing
       // interval from Mongo instead of retaining an unbounded queue in RAM.
       do {
-        const value = await store.current();
+        const value = await highWater();
         if (p.last > value.seq) {
           ws.close(1008, 'Invalid cursor');
           return;
         }
         if (p.last < value.seq) {
-          for await (const ball of store.history(p.last, value.seq)) {
+          await historySlot();
+          try {
             if (ws.readyState !== WebSocket.OPEN) return;
-            if (ball.seq !== p.last + 1) {
-              ws.close(1011, 'Gap in storage');
-              return;
+            for await (const ball of store.history(p.last, value.seq)) {
+              if (ws.readyState !== WebSocket.OPEN) return;
+              if (ball.seq !== p.last + 1) {
+                ws.close(1011, 'Gap in storage');
+                return;
+              }
+              if (ws.bufferedAmount > 8 * 1024 * 1024) {
+                ws.terminate();
+                return;
+              }
+              if (ws.bufferedAmount > 512 * 1024) {
+                await new Promise((resolve, reject) =>
+                  ws.send(JSON.stringify(ball), (err) => (err ? reject(err) : resolve()))
+                );
+              } else write(ws, JSON.stringify(ball));
+              p.last = ball.seq;
             }
-            if (ws.bufferedAmount > 512 * 1024) {
-              await new Promise((resolve, reject) =>
-                ws.send(JSON.stringify(ball), (err) => (err ? reject(err) : resolve()))
-              );
-            } else write(ws, JSON.stringify(ball));
-            p.last = ball.seq;
+          } finally {
+            releaseSlot();
           }
         }
         write(ws, JSON.stringify(snapshot(value)));
@@ -81,11 +111,42 @@ export async function hub(server, store, redisUrl) {
   let pub, sub;
   const channel = 'krikbuzz:' + store.db.databaseName + ':demo';
   const origin = crypto.randomUUID();
+  const presence = channel + ':viewers';
+  const remote = new Map();
+  function announce(online) {
+    pub?.publish(presence, JSON.stringify({ origin, online })).catch(() => {});
+  }
   if (redisUrl) {
-    pub = createClient({ url: redisUrl, disableOfflineQueue: true });
+    const retry = (attempt) => Math.min(250 * 2 ** Math.min(attempt, 5), 5000);
+    pub = createClient({
+      url: redisUrl,
+      disableOfflineQueue: true,
+      socket: { connectTimeout: 5000, reconnectStrategy: retry },
+    });
     sub = pub.duplicate();
     for (const c of [pub, sub]) c.on('error', () => console.warn('Redis temporarily unavailable'));
-    await Promise.all([pub.connect(), sub.connect()]);
+    let timeout;
+    try {
+      await Promise.race([
+        Promise.all([pub.connect(), sub.connect()]),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error('Redis startup timeout')), 12000);
+        }),
+      ]);
+    } catch (err) {
+      for (const client of [pub, sub]) if (client.isOpen) client.destroy();
+      throw err;
+    } finally {
+      clearTimeout(timeout);
+    }
+    await sub.subscribe(presence, (data) => {
+      try {
+        const p = JSON.parse(data);
+        if (p.origin === origin || typeof p.origin !== 'string') return;
+        if (p.online === true) remote.set(p.origin, Date.now() + 7500);
+        else remote.delete(p.origin);
+      } catch {}
+    });
     await sub.subscribe(channel, (data) => {
       try {
         const packet = JSON.parse(data);
@@ -107,6 +168,20 @@ export async function hub(server, store, redisUrl) {
       socket.destroy();
       return;
     }
+    if (req.headers.origin) {
+      try {
+        const site = new URL(req.headers.origin);
+        if (!['http:', 'https:'].includes(site.protocol) || site.host !== req.headers.host)
+          throw Error();
+      } catch {
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        return;
+      }
+    }
+    if (peers.size >= 2048 || waiting.length >= 256) {
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      return;
+    }
     const since = sequence(url.searchParams.get('since'));
     if (url.pathname !== '/ws' || url.searchParams.get('matchId') !== 'demo' || since === null) {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
@@ -115,8 +190,12 @@ export async function hub(server, store, redisUrl) {
     wss.handleUpgrade(req, socket, head, (ws) => {
       const p = { last: since, target: since, busy: false, alive: true };
       peers.set(ws, p);
+      if (peers.size === 1) announce(true);
       ws.on('error', () => ws.terminate());
-      ws.on('close', () => peers.delete(ws));
+      ws.on('close', () => {
+        peers.delete(ws);
+        if (!peers.size) announce(false);
+      });
       ws.on('pong', () => {
         p.alive = true;
       });
@@ -135,7 +214,9 @@ export async function hub(server, store, redisUrl) {
   const catchUp =
     redisUrl &&
     setInterval(async () => {
+      for (const [id, expiry] of remote) if (expiry <= Date.now()) remote.delete(id);
       if (!peers.size) return;
+      announce(true);
       try {
         const { seq } = await store.current();
         for (const [ws, p] of peers) if (p.last < seq) void replay(ws, p);
@@ -143,6 +224,30 @@ export async function hub(server, store, redisUrl) {
     }, 2500);
   return {
     emit,
+    async chatLimit(id) {
+      if (!pub?.isReady) return true;
+      try {
+        const result = await pub.eval(
+          `
+        local t=redis.call('TIME')
+        local now=t[1]*1000+math.floor(t[2]/1000)
+        redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',now-10000)
+        if redis.call('ZCARD',KEYS[1])>=5 then return 0 end
+        redis.call('ZADD',KEYS[1],now,ARGV[1])
+        redis.call('PEXPIRE',KEYS[1],10000)
+        return 1`,
+          { keys: [channel + ':chat:' + id], arguments: [crypto.randomUUID()] }
+        );
+        return result === 1;
+      } catch {
+        return true;
+      } // Mongo's atomic window is also applied on every instance.
+    },
+    hasViewers() {
+      for (const ws of peers.keys()) if (ws.readyState === WebSocket.OPEN) return true;
+      for (const expiry of remote.values()) if (expiry > Date.now()) return true;
+      return false;
+    },
     async close() {
       clearInterval(ping);
       clearInterval(catchUp);

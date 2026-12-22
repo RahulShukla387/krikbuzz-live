@@ -10,8 +10,8 @@ import {randomUUID} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import fs from 'node:fs'
 import {isDeepStrictEqual as eq} from 'node:util'
-const file='audit/TEST_RESULTS.csv'
-fs.writeFileSync(file,'id,category,case,expected,actual,status,ms\n')
+const file='audit/results/TEST_RESULTS.csv'
+fs.mkdirSync('audit/results',{recursive:true});fs.writeFileSync(file,'id,category,case,expected,actual,status,ms\n')
 let i=0
 async function test(cat,name,want,fn){
  let t=performance.now(),got,status
@@ -53,7 +53,7 @@ for(let [id,host] of Object.entries({groq:'api.groq.com',gemini:'generativelangu
  let env={AI_PROVIDER:id,AI_API_KEY:'fixture'}
  for(let model of ['', 'custom'])await test('adapter',id+' '+(model||'default'),[host,model||(id==='gemini'?'gemini-3.1-flash-lite':'openai/gpt-oss-20b'),true],async()=>{
  let data;await provider({...env,AI_MODEL:model},async(u,r)=>{data=[new URL(u).hostname,JSON.parse(r.body).model,r.headers.Authorization==='Bearer fixture'];return {ok:true,json:()=>({choices:[{message:{content:'{}'}}]})}}).request('',{});return data})
- for(let status of [400,401,403,404,429,500,503,504])await test('adapter',id+' '+status,[true,true,[401,403,429].includes(status)?1:2],async()=>{let n=0,p=provider(env,async()=>{n++;return {ok:false,status}}),call=()=>p.request('',{});return [await throws(call),await throws(call),n]})
+ for(let status of [400,401,403,404,429,500,503,504])await test('adapter',id+' '+status,[true,true,[401,403,429,503].includes(status)?1:2],async()=>{let n=0,p=provider(env,async()=>{n++;return {ok:false,status}}),call=()=>p.request('',{});return [await throws(call),await throws(call),n]})
  for(let val of [null,1,'[]','bad','true','"x"',' '.repeat(4001)])await test('adapter',id+' malformed '+String(val).slice(0,10),true,()=>throws(()=>provider(env,async()=>({ok:true,json:()=>({choices:[{message:{content:val}}]})})).request('',{})))
  await test('config',id+' no key',true,()=>throws(()=>provider({AI_PROVIDER:id})))
 }
@@ -75,13 +75,13 @@ const wsurl=()=>app.url.replace('http','ws')+'/ws?matchId=demo&since='
 async function until(fn,ms=10000){for(let t=Date.now();Date.now()-t<ms;){if(fn())return true;await wait(20)}return false}
 function socket(seq,opts){
  let ws=new WS(wsurl()+seq,opts),balls=[],messages=[],ready=false,closed=false
- ws.on('error',()=>{}).on('close',()=>closed=true).on('message',b=>{let e=JSON.parse(b);if(e.type==='ball')balls.push([e.seq,Date.now()-e.at]);else if(e.type==='state')ready=true;else messages.push(e.type)})
+ ws.on('error',e=>{if(!String(seq).includes('%'))console.log('socketError',e.code)}).on('close',()=>closed=true).on('message',b=>{let e=JSON.parse(b);if(e.type==='ball')balls.push([e.seq,Date.now()-e.at]);else if(e.type==='state')ready=true;else messages.push(e.type)})
  return {ws,balls,messages,get ready(){return ready},get closed(){return closed}}
 }
 try{
  store=await openDatabase(mongo.uri)
  const opts={store,secret,admin}
- app=await start({...opts,auto:true})
+ app=await start({...opts,auto:true,intervalMs:2500})
  await test('scheduler','demo auto cadence',true,async()=>{let s=socket(0);await until(()=>s.balls.length>=3,15000);s.ws.terminate();let a=await store.history(0).toArray();console.log('times',a.map(b=>b.at-a[0].at));return a.length>=3&&a.slice(1).every((b,j)=>Math.abs(b.at-a[j].at-2500)<500)})
  let port=app.server.address().port
  await app.close();app=await start({...opts,port})
@@ -138,6 +138,8 @@ try{
  return a.length===240&&a.every((b,j)=>b.seq===last+j+1&&b.cycleId===cycle&&b.innings===1+Math.floor(j/120)&&b.score.runs===(j%120+1)*(cycle===3?1:j<120?2:0))&&end.finished&&end.seq===last+240})
  await test('Mongo','reports both cycles',4,async()=>{await wait(300);return store.reports.countDocuments({cycleId:{$in:[3,4]},lines:{$size:3}})})
  await test('WS','live while replaying',true,async()=>{let a=socket(0);let e=await app.tick(1);await until(()=>a.balls.length===e.seq);a.ws.terminate();return a.balls.length===e.seq&&a.balls.every(([n],j)=>n===j+1)})
+ const stats=await store.db.command({collStats:'balls'})
+ console.log('storage',stats.count,stats.avgObjSize,stats.totalIndexSize,stats.storageSize)
  console.log('integration',i)
 const metrics=[]
 let stale=socket((await store.current()).seq,{autoPong:false})
@@ -156,7 +158,7 @@ for(let n of [50,100,200,500])await test('load',n+' sockets',true,async()=>{
  let q=p=>l[Math.ceil(p*l.length)-1]
  metrics.push({n,failed,expected:n*10,received:l.length,missing,dup,order,min:l[0],avg:l.reduce((a,b)=>a+b,0)/l.length,median:(l[l.length/2-1]+l[l.length/2])/2,p95:q(.95),p99:q(.99),max:l.at(-1),cpuPct:(used.user+used.system)/elapsed/10,rssMiB:process.memoryUsage().rss/1048576})
  await wait(350);global.gc?.();metrics.at(-1).heapAfterMiB=process.memoryUsage().heapUsed/1048576
- fs.writeFileSync('audit/load.json',JSON.stringify(metrics,null,2))
+ fs.writeFileSync('audit/results/load.json',JSON.stringify(metrics,null,2))
  return !failed&&!dup&&!missing&&!order&&l.at(-1)<1000})
 browser=await chromium.launch()
 const page=await browser.newPage(),errors=[]
@@ -167,7 +169,7 @@ await page.locator('.live:not(.off)').waitFor()
 const btn=name=>page.getByRole('button',{name,exact:true})
 for(let tab of ['Live match','Scorecard','Leaderboard']){
  await btn(tab).click()
- for(let width of [320,375,390,768,1024,1440,1920]){
+ for(let width of [320,375,390,414,768,1024,1440,1920]){
  await test('browser',tab+' '+width,width,async()=>{await page.setViewportSize({width,height:844});await page.evaluate(()=>document.fonts.ready.then(()=>true));return page.evaluate(()=>document.documentElement.scrollWidth)})
  }}
 await btn('Sign in').click()

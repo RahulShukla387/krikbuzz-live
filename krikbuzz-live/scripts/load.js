@@ -3,8 +3,8 @@ import WebSocket from 'ws';
 const base = new URL(process.argv[2] || 'http://127.0.0.1:3000');
 const count = Number(process.argv[3] || 50),
   total = Number(process.argv[4] || 10);
-if (![count, total].every(Number.isSafeInteger) || count < 1 || count > 200 || total < 1 || total > 120)
-  throw Error('Choose 1–200 clients and 1–120 balls.');
+if (![count, total].every(Number.isSafeInteger) || count < 1 || count > 500 || total < 1 || total > 120)
+  throw Error('Choose 1–500 clients and 1–120 balls.');
 const snap = await fetch(new URL('/api/matches/demo/snapshot', base), {
   signal: AbortSignal.timeout(10000),
 });
@@ -54,7 +54,7 @@ const timeout = setTimeout(
   () => {
     for (const p of peers) p.terminate();
   },
-  total * 3500 + 15000
+  total * Math.max(5500, Number(process.env.SIM_INTERVAL_MS || 4500) + 1000) + 15000
 );
 try {
   const results = await Promise.allSettled(Array.from({ length: count }, (_, i) => observe(i)));
@@ -66,6 +66,13 @@ try {
     expected: count * total,
     received: latencies.length,
     failedClients: failures,
+    missing: count * total - latencies.length,
+    minMs: latencies[0],
+    avgMs: latencies.reduce((sum, x) => sum + x, 0) / latencies.length,
+    medianMs:
+      (latencies[Math.floor((latencies.length - 1) / 2)] + latencies[Math.floor(latencies.length / 2)]) /
+      2,
+    p99ms: latencies[Math.ceil(0.99 * latencies.length) - 1],
     p95ms: latencies[Math.ceil(0.95 * latencies.length) - 1],
     maxMs: latencies.at(-1),
     maxFanoutSpreadMs: Math.max(...windows),

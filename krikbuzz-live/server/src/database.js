@@ -1,3 +1,4 @@
+import { migrate } from './migrate.js';
 import { MongoClient } from 'mongodb';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -44,7 +45,13 @@ export async function openDatabase(uri) {
     reports = db.collection('highlights');
   const limits = db.collection('limits'),
     subscriptions = db.collection('subscriptions');
+  const jobs = db.collection('aiJobs');
   await Promise.all([
+    jobs.createIndex({ next: 1, expires: 1 }),
+    jobs.createIndex({ expires: 1 }, { expireAfterSeconds: 0 }),
+    balls.createIndex({ matchId: 1, cycleId: 1, seq: -1 }),
+    picks.createIndex({ matchId: 1, userId: 1, at: -1 }),
+    picks.createIndex({ matchId: 1, cycleId: 1, points: -1 }),
     users.createIndex({ email: 1 }, { unique: true }),
     balls.createIndex({ matchId: 1, seq: 1 }, { unique: true }),
     picks.createIndex({ matchId: 1, cycleId: 1, innings: 1, over: 1, userId: 1 }, { unique: true }),
@@ -62,19 +69,102 @@ export async function openDatabase(uri) {
         maxCommitTimeMS: 4000,
       })
     );
+  await migrate(db, transaction);
   const current = async (session) => (await state.findOne({ _id: 'demo' }, { session })).value;
   const history = (seq, to = Number.MAX_SAFE_INTEGER) =>
     balls
       .find({ matchId: 'demo', seq: { $gt: seq, $lte: to } }, { projection: { _id: 0 } })
-      .sort({ seq: 1 });
-  async function deliver(outcome) {
+      .sort({ seq: 1 })
+      .batchSize(128);
+  // Lease, fence and due time share the transaction's match document.
+  async function acquire(owner, period) {
+    const row = await state.findOneAndUpdate(
+      {
+        _id: 'demo',
+        $or: [{ 'lease.owner': owner }, { lease: null }, { $expr: { $lte: ['$lease.until', '$$NOW'] } }],
+      },
+      [
+        {
+          $set: {
+            lease: {
+              owner,
+              until: { $add: ['$$NOW', Math.max(3000, period * 2)] },
+              fence: {
+                $cond: [
+                  { $eq: ['$lease.owner', owner] },
+                  '$lease.fence',
+                  { $add: [{ $ifNull: ['$lease.fence', 0] }, 1] },
+                ],
+              },
+            },
+          },
+        },
+      ],
+      { returnDocument: 'after', projection: { lease: 1 } }
+    );
+    return row?.lease;
+  }
+  const release = (owner) =>
+    state.updateOne({ _id: 'demo', 'lease.owner': owner }, { $set: { 'lease.until': new Date(0) } });
+  async function deliver(outcome, { lease, period, queue = false } = {}) {
     return transaction(async (session) => {
       const before = await current(session);
       const { state: value, event: e } = advance(before, outcome);
-      await state.updateOne({ _id: 'demo' }, { $set: { value } }, { session });
+      const filter = { _id: 'demo' };
+      if (lease)
+        Object.assign(filter, {
+          'lease.owner': lease.owner,
+          'lease.fence': lease.fence,
+          $expr: {
+            $and: [
+              { $gt: ['$lease.until', '$$NOW'] },
+              { $lte: [{ $ifNull: ['$nextAt', new Date(0)] }, '$$NOW'] },
+            ],
+          },
+        });
+      const change = await state.updateOne(
+        filter,
+        [
+          {
+            $set: {
+              value: { $literal: value },
+              lastAt: '$$NOW',
+              ...(lease ? { nextAt: { $add: ['$$NOW', period] } } : {}),
+            },
+          },
+        ],
+        { session }
+      );
+      if (!change.matchedCount) return null;
       e.commentary = basicLine(e);
       e.source = 'scorecard';
       await balls.insertOne({ ...e }, { session });
+      if (
+        queue &&
+        (await jobs.countDocuments({ expires: { $gt: new Date() } }, { session, limit: 128 })) < 128
+      )
+        await jobs.insertOne(
+          {
+            _id: e.seq,
+            cycleId: e.cycleId,
+            next: new Date(),
+            attempts: 0,
+            expires: new Date(Date.now() + 120000),
+          },
+          { session }
+        );
+      if (e.inningsEnded)
+        await picks.updateMany(
+          {
+            matchId: e.matchId,
+            cycleId: e.cycleId,
+            innings: e.innings,
+            over: { $gt: e.over },
+            points: null,
+          },
+          { $set: { status: 'void', points: 0 } },
+          { session }
+        );
       if (e.overEnded) {
         const { matchId, cycleId, innings, over, overRuns } = e;
         // Store the absolute outcome once. Standings are a sum, never a repeated increment.
@@ -82,7 +172,12 @@ export async function openDatabase(uri) {
           await picks.updateMany(
             { matchId, cycleId, innings, over, bucket, points: null },
             {
-              $set: { points: pointsFor(bucket, overRuns), actual: bucketFor(overRuns), runs: overRuns },
+              $set: {
+                status: 'settled',
+                points: pointsFor(bucket, overRuns),
+                actual: bucketFor(overRuns),
+                runs: overRuns,
+              },
             },
             { session }
           );
@@ -118,7 +213,7 @@ export async function openDatabase(uri) {
   async function leaderboard(cycleId) {
     return picks
       .aggregate([
-        { $match: { matchId: 'demo', cycleId, points: { $ne: null } } },
+        { $match: { matchId: 'demo', cycleId, points: { $ne: null }, status: { $ne: 'void' } } },
         {
           $group: {
             _id: '$userId',
@@ -154,9 +249,13 @@ export async function openDatabase(uri) {
       throw err;
     });
     if (!r.allowed) throw new Fault(429, 'Too many requests. Try again shortly.');
+    return r.times.length;
   }
   return {
     db,
+    jobs,
+    acquire,
+    release,
     users,
     balls,
     picks,

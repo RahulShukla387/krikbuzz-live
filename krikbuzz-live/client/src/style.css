@@ -1,3 +1,27 @@
+.skeleton {
+  display: block;
+  width: 80%;
+  height: 60px;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #e2eee8, #eff6f3);
+  margin: 1rem auto;
+}
+dialog {
+  overflow-wrap: anywhere;
+  max-height: 92dvh;
+}
+dialog .link,
+dialog .primary,
+.composer button {
+  min-height: 42px;
+}
+dialog small {
+  display: block;
+  margin-top: 6px;
+}
+[role='alert'] {
+  overflow-wrap: anywhere;
+}
 :root {
   font-family: 'Manrope Variable', Arial, sans-serif;
   color: #182e29;

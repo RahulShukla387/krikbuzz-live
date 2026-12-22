@@ -24,9 +24,10 @@ try{
 store=await openDatabase(mongo.uri);app=await start({store,secret})
 const metrics=[]
 async function test(cat,name,want,fn){console.log(name,await fn(),errors)}
-for(let n of [500])await test('load',n+' sockets',true,async()=>{
+fs.mkdirSync('audit/results',{recursive:true})
+for(let n of [50,100,200,500])await test('load',n+' sockets',true,async()=>{
  let base=(await store.current()).seq
- let clients=[];for(let j=0;j<n;j+=20){clients.push(...Array.from({length:20},()=>socket(base)));await wait(250)}
+ let clients=[];for(let j=0;j<n;j+=20){clients.push(...Array.from({length:Math.min(20,n-j)},()=>socket(base)));await wait(250)}
  await until(()=>clients.every(s=>s.ready||s.closed),20000)
  let failed=clients.filter(s=>!s.ready).length
  let t=performance.now(),cpu=process.cpuUsage()
@@ -39,6 +40,6 @@ for(let n of [500])await test('load',n+' sockets',true,async()=>{
  let q=p=>l[Math.ceil(p*l.length)-1]
  metrics.push({n,failed,expected:n*10,received:l.length,missing,dup,order,min:l[0],avg:l.reduce((a,b)=>a+b,0)/l.length,median:(l[l.length/2-1]+l[l.length/2])/2,p95:q(.95),p99:q(.99),max:l.at(-1),cpuPct:(used.user+used.system)/elapsed/10,rssMiB:process.memoryUsage().rss/1048576})
  await wait(350);global.gc?.();metrics.at(-1).heapAfterMiB=process.memoryUsage().heapUsed/1048576
- fs.writeFileSync('audit/ramp.json',JSON.stringify(metrics,null,2))
+ fs.writeFileSync('audit/results/ramp.json',JSON.stringify(metrics,null,2))
  return !failed&&!dup&&!missing&&!order&&l.at(-1)<1000})
 }finally{await app?.close();await store?.close();await mongo.stop()}

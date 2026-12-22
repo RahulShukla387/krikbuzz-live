@@ -9,7 +9,7 @@ import os from 'node:os'
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'kb-release-'))
 const copy=()=>{for(let f of ['Start.cmd','package.json','package-lock.json','server','client','.env.example'])fs.cpSync(f,path.join(root,f),{recursive:true,filter:s=>!s.endsWith('dist')})}
 copy()
-const env={...process.env,AI_API_KEY:'',AI_PROVIDER:'',REDIS_URL:'',ADMIN_EMAIL:'',ADMIN_PASSWORD:'',SIMULATOR:'true',MONGODB_URI:'',JWT_SECRET:'',NODE_ENV:'production',PORT:'0'}
+const env={...process.env,AI_API_KEY:'',AI_PROVIDER:'',REDIS_URL:'',ADMIN_EMAIL:'',ADMIN_PASSWORD:'',SIMULATOR:'true',SIM_INTERVAL_MS:'4500',MONGODB_URI:'',JWT_SECRET:'',NODE_ENV:'production',PORT:'0'}
 function run(command,args,opts={},pattern){
 return new Promise(resolve=>{
 const child=spawn(command,args,{cwd:root,env:{...env,...opts},windowsHide:true,stdio:['ignore','pipe','pipe']})
@@ -26,14 +26,14 @@ const mongo=await localMongo(true)
 try{
 env.MONGODB_URI=mongo.uri
 env.JWT_SECRET=randomUUID()
-const net=createServer();net.listen(0,'127.0.0.1');await once(net,'listening')
+const net=createServer();net.listen(0,'0.0.0.0');await once(net,'listening')
 console.log('occupied',await run('node',main,{PORT:String(net.address().port)},/EADDRINUSE/));net.close()
 console.log('follower',await run('node',main,{SIMULATOR:'false'},/follower needs/))
 fs.copyFileSync('package-lock.json',path.join(root,'node_modules/.kb-lock'))
 fs.writeFileSync(path.join(root,'probe.cjs'),`if(process.argv[1]?.endsWith('main.js')){
 const original=console.log;console.log=(...args)=>{
 original(...args);let url=String(args[0]).match(/http:\\/\\/127[.0-9:]+/)?.[0]
-if(url)setTimeout(async()=>{try{let r=await fetch(url+'/api/matches');let x=await r.json();original('seqProbe',x.matches[0].seq)}finally{process.emit('SIGTERM')}},3200)
+if(url)setTimeout(async()=>{try{let r=await fetch(url+'/api/matches');let x=await r.json();original('seqProbe',x.matches[0].seq)}finally{process.emit('SIGTERM')}},5400)
 }}`)
 env.NODE_OPTIONS='--require=./probe.cjs'
 console.log('Start.cmd',await run('cmd.exe',['/c','Start.cmd'],{},/seqProbe [1-9]/))

@@ -11,6 +11,8 @@ copy /Y "package-lock.json" "node_modules\.kb-lock" >nul
 :verify
 call npm run build
 if errorlevel 1 goto failed
+call npx playwright install chromium
+if errorlevel 1 goto failed
 call npm test
 if errorlevel 1 goto failed
 echo Build and tests passed.

@@ -27,14 +27,20 @@ export const subscription = z.object({
   }),
 });
 
-export async function notify(store, event, vapidDetails) {
+export async function notify(store, event, vapidDetails, send = sendNotification) {
   if (!vapidDetails || !event.isWicket) return;
   const payload = JSON.stringify({
+    seq: event.seq,
     body: event.bowler + ' bowls ' + event.batter + ' • ' + event.score.runs + '/' + event.score.wickets,
   });
   const pending = new Set();
   for await (const row of store.subscriptions.find({})) {
-    const task = sendNotification({ endpoint: row.endpoint, keys: row.keys }, payload, {
+    const claimed = await store.subscriptions.updateOne(
+      { _id: row._id, $or: [{ lastWicket: { $lt: event.seq } }, { lastWicket: { $exists: false } }] },
+      { $set: { lastWicket: event.seq } }
+    );
+    if (!claimed.modifiedCount) continue;
+    const task = send({ endpoint: row.endpoint, keys: row.keys }, payload, {
       vapidDetails,
       TTL: 45,
       timeout: 6000,
