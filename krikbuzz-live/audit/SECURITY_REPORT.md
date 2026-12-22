@@ -1,0 +1,12 @@
+# Defensive review
+
+**Public release requires work.** See K04, K07–10, K14–15 in BUG_REPORT. No demonstrated fan-to-admin escalation or points override. No penetration test or assurance of absence of vulnerabilities.
+
+- Tracked filenames and a limited signature scan of current tracked files produced no private credential hit. Git ignored .env and .local/keys.json. No full historical secret scan. The published shared fan is deliberately public. Keep local Mongo loopback-only and protect .local using Windows ACLs.
+- npm audit returned zero advisories with registry access on retry. npm ls showed installed direct dependencies. This is an advisory snapshot. No dependency changes made.
+- Signup role stripping, duplicate rejection, wrong password, bcrypt prefix, JWT verification and 12-hour lifetime, missing, expired and changed bearer inputs, protected routes, admin success and fan denial exercised. Roles come from Mongo. JWT revocation and account recovery absent. Tab storage survives reload and is readable by page scripts.
+- Zod scalar schemas, server-owned query predicates, server-side awards, JSON body limit, generic HTTP errors, Helmet and React text rendering reduce injection exposure. No arbitrary CORS middleware seen. No active exploit, injection campaign, credential attack or malformed-frame fuzzing. No end-to-end hostile-content safety claim. CSP connect sources broadly permit WebSocket schemes. Upgrade validates path and match, without origin policy. Preserve native client support when imposing browser origin limits.
+- Atomic Mongo limits cover auth, chat, ask, simulate and push registration. Prediction attempts contend on one document, including rejected attempts. Public reads and sockets need admission controls. Rejected moderation consumes a slot. Five allowed within ten seconds and sixth 429 verified in existing tests. Six simultaneous after one rejected yielded four approvals and two 429s in the independent run. Rejected chat absent from storage and wire.
+- Push checks HTTPS and host allowlist, limits sends to eight in flight per job and prunes 404/410 in code. Endpoint uniqueness alone does not establish per-wicket deduplication. Verify ownership when switching users on one device.
+- Provider secrets stay server-side. The model chooses from supplied values, with no direct query execution. Chat text and user questions may leave the service. Provide disclosure, retention controls and sanitized stage diagnostics. Local rules have weaker coverage. Configured moderation errors return 503.
+
