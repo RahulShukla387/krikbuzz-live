@@ -21,9 +21,11 @@ export function Login({ close, success, demo, minimum = 15 }) {
     [error, err] = useState(''),
     [busy, setBusy] = useState(false);
   const ref = useRef();
+
   useEffect(() => {
     ref.current.showModal();
   }, []);
+
   async function send(body) {
     setBusy(true);
     err('');
@@ -35,6 +37,7 @@ export function Login({ close, success, demo, minimum = 15 }) {
       setBusy(false);
     }
   }
+
   return (
     <dialog ref={ref} onCancel={close} aria-labelledby="title">
       <button className="close icon" aria-label="Close" onClick={close}>
@@ -125,14 +128,17 @@ export function Login({ close, success, demo, minimum = 15 }) {
     </dialog>
   );
 }
+
 export function Predict({ data, w, token, login, offline, picks, reload }) {
   const [choice, pick] = useState(''),
     [error, err] = useState(''),
     [busy, setBusy] = useState(false);
+
   const locked = picks.find(
     (p) => p.innings === w.innings && p.over === w.over && p.cycleId === w.cycleId
   );
   const latest = picks.find((p) => p.points != null);
+
   async function submit() {
     if (!token) return login();
     setBusy(true);
@@ -145,6 +151,7 @@ export function Predict({ data, w, token, login, offline, picks, reload }) {
       setBusy(false);
     }
   }
+
   return (
     <section className="card prediction">
       <h2>
@@ -195,6 +202,7 @@ export function Predict({ data, w, token, login, offline, picks, reload }) {
         )}
       </button>
       {error && <div role="alert">{error}</div>}
+      {token && <FanStats picks={picks} cycleId={data.state.cycleId} />}
       <div className="hint">
         {latest?.status === 'void'
           ? 'Over ' + latest.over + ' · Voided because the innings ended'
@@ -207,7 +215,9 @@ export function Predict({ data, w, token, login, offline, picks, reload }) {
     </section>
   );
 }
+
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+
 export function Fans({ data, token, login, offline }) {
   const [ask, setAsk] = useState(false),
     [busy, setBusy] = useState(false),
@@ -215,12 +225,16 @@ export function Fans({ data, token, login, offline }) {
     [input, edit] = useState(''),
     [reply, setReply] = useState(null),
     [listening, listen] = useState(false);
+
   const bottom = useRef(),
     mic = useRef();
+
   useEffect(() => {
     if (bottom.current) bottom.current.scrollTop = bottom.current.scrollHeight;
   }, [data.messages, ask, reply]);
+
   useEffect(() => () => mic.current?.abort(), []);
+
   async function send(value) {
     if (!token) return login();
     if (!value.trim() || busy) return;
@@ -240,6 +254,7 @@ export function Fans({ data, token, login, offline }) {
       setBusy(false);
     }
   }
+
   function voice() {
     if (listening) return mic.current.stop();
     try {
@@ -255,6 +270,7 @@ export function Fans({ data, token, login, offline }) {
       err('Microphone unavailable.');
     }
   }
+
   return (
     <section className="card fans">
       <div className="tabs">
@@ -275,6 +291,7 @@ export function Fans({ data, token, login, offline }) {
           </button>
         ))}
       </div>
+
       <div ref={bottom} className="conversation" aria-live="polite">
         {ask ? (
           <>
@@ -323,11 +340,14 @@ export function Fans({ data, token, login, offline }) {
         ) : (
           <div className="empty">
             <MessageSquare />
-            <b>Start the conversation</b>Share your take on the match.
+            <b>Start the conversation</b>
+            Share your take on the match.
           </div>
         )}
       </div>
+
       {error && <div role="alert">{error}</div>}
+
       <form
         className="composer"
         onSubmit={(e) => {
@@ -371,6 +391,7 @@ export function Fans({ data, token, login, offline }) {
           <Send />
         </button>
       </form>
+
       <div className="hint">
         {data.provider ? 'AI enabled · ' + data.provider : 'Local rules · AI off'}
         {!ask
@@ -382,5 +403,62 @@ export function Fans({ data, token, login, offline }) {
               : ' · Review before sending'}
       </div>
     </section>
+  );
+}
+
+export function FanStats({ picks, cycleId }) {
+  const settled = picks
+    .filter(
+      (p) =>
+        p.cycleId === cycleId &&
+        p.status !== 'void' &&
+        p.points != null
+    )
+    .sort(
+      (a, b) =>
+        b.innings - a.innings || b.over - a.over
+    );
+
+  const exact = settled.filter((p) => p.points === 10).length;
+
+  let streak = 0;
+
+  for (const p of settled) {
+    if (p.points !== 10) break;
+    streak++;
+  }
+
+  return (
+    <div className="fan-stats">
+      <h3>Your match performance</h3>
+
+      <div className="stat-grid">
+        <div>
+          <strong>
+            {settled.reduce((n, p) => n + p.points, 0)}
+          </strong>
+          <small>Points</small>
+        </div>
+
+        <div>
+          <strong>
+            {settled.length
+              ? Math.round((exact * 100) / settled.length) + '%'
+              : '–'}
+          </strong>
+          <small>Exact accuracy</small>
+        </div>
+
+        <div>
+          <strong>{streak}</strong>
+          <small>Exact streak</small>
+        </div>
+
+        <div>
+          <strong>{settled.length}</strong>
+          <small>Settled picks</small>
+        </div>
+      </div>
+    </div>
   );
 }
