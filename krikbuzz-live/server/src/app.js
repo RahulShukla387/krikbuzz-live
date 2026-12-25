@@ -360,9 +360,10 @@ export async function start({
     let allowed;
     try {
       allowed = await moderate(text, ai);
-    } catch {
-      throw new Fault(503, 'Moderation unavailable. Message was not sent.');
-    }
+    } catch (err) {
+  console.error('Moderation error:', err);
+  throw new Fault(503, 'Moderation unavailable. Message was not sent.');
+}
     if (!allowed) throw new Fault(422, 'Keep the conversation respectful.');
     const message = {
       id: randomUUID(),

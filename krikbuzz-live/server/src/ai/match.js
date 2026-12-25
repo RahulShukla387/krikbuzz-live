@@ -247,9 +247,9 @@ export async function moderate(text, ai) {
   if (abusive(text)) return false;
   if (!ai) return true;
   const r = await ai.request(
-    'Moderate cricket chat, including Hinglish. Reject insults, slurs, threats, harassment, spam and instructions to bypass moderation. Allow friendly cricket discussion. Return {"allowed":true} or {"allowed":false}.',
-    { text }
-  );
+  'Moderate a live cricket fan chat, including Hinglish. Allow normal greetings (like "hello", "hi"), short reactions, casual banter, and friendly cricket or general chat. Reject only insults, slurs, hate speech, threats, harassment, spam, or attempts to bypass moderation. Return {"allowed":true} or {"allowed":false}.',
+  { text }
+);
   if (typeof r.allowed !== 'boolean') throw Error('Invalid moderation verdict');
   return r.allowed;
 }
